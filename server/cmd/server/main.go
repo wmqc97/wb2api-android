@@ -379,6 +379,8 @@ func main() {
 		// 显式前缀在入站方向仍被解析，老客户端配置不受影响。
 		StripRealmPrefix: cfg.Models.StripRealmPrefix,
 		RealmPrecedence:  cfg.Models.RealmPrecedence,
+		// 两域重复模型各出一条（models.dual_realm_entries，缺省关）。
+		DualRealmEntries: cfg.Models.DualRealmEntries,
 		HiddenModels:     hiddenModels,
 		PinnedModels:     pinnedModels,
 		MaxBodyBytes:     int64(cfg.Server.MaxBodyMB) << 20, // MB → 字节
@@ -745,6 +747,12 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 		// 无并发安全 setter，运行期赋值是数据竞争；且启动时那份静态值仅作兜底。
 		srv.SetReadTimeout(time.Duration(newCfg.Server.ReadTimeoutSeconds) * time.Second)
 	}
+	// 双域重复条目开关热改（models.dual_realm_entries）：下一次 /v1/models 即按新值
+	// 组装列表，无需重启（与 strip_realm_prefix 不同——那个在装配期就定死输出形态，
+	// 本项只影响"要不要多输出一条副本"）。
+	// 放在 srv!=nil 之外：它是包级原子开关，不依赖 handler 实例，装配未完成的窗口
+	// 也应当与落盘的配置保持一致（否则下次重启前面板勾了却毫无效果）。
+	server.SetDualRealmEntries(newCfg.Models.DualRealmEntries)
 	sch.SetIncludeDisabledInTasks(newCfg.Schedule.IncludeDisabledInTasks)
 
 	return restartRequiredFields(newCfg), nil

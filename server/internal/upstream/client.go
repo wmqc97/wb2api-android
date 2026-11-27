@@ -1608,32 +1608,34 @@ func (c *Client) FetchModelsDiagContext(ctx context.Context, a *auth.Auth) ([]Mo
 }
 
 // v3OverlayFor 取本次目录拉取要用的 /v3/config 覆盖表（能力 + 限时优惠 promo_*）。
-// 按 realm 分路（理由见调用点注释）：
-//   - global → probeGlobalV3Capabilities（双 UA 并发取并集，两路各有独有模型）；
-//   - cn     → fetchV3ConfigModelMap(codeBuddyIDEUA) 单路（CN 目录主源是企业端点）。
 //
-// ok=false 表示两路都没拿到可用覆盖（global 双路全失败 / cn 单路失败或空表）：
-// 调用方保持目录原样（fail-soft，v3 挂了不得把目录整体打空——能力字段由
-// context_catalog 知识表兜底），并记一条 WARN（promo_* 的唯一来源，静默丢会让人
-// 无从判断"上游没给"还是"网关丢了"）。
+// **两个域都走三路 UA 并集**（IDE / CLI / 桌面端，probeGlobalV3Capabilities）：
+// /v3/config 按 UA **家族**下发不同模型集合，实测同一账号同一端点
+// CN 19 / 32 / 54、global 13 / 22 / 29。此前 CN 刻意只走 IDE 单路（理由是
+// "CN 目录主源是企业端点，v3 只作能力覆盖，换 UA 无收益"），但那条判断已被
+// 上述实测推翻：CN 的 CLI / 桌面端目录同样大得多，缺的那批里就有便宜模型
+// （deepseek-v4.1-flash-sg / glm-5.3-flash / kimi-k2.8-preview 等），
+// 用户侧症状是「外部客户端（/v1/models）里的模型不全、便宜模型选不到」。
+// 调用频率安全：本函数只在目录缓存 miss 时调用（CN 10min / 面板按需），
+// 不是请求级热路径。
+//
+// ok=false 表示三路全失败或空表：调用方保持目录原样（fail-soft，v3 挂了不得把
+// 目录整体打空——能力字段由 context_catalog 知识表兜底），并记一条 WARN
+// （promo_* 的唯一来源，静默丢会让人无从判断"上游没给"还是"网关丢了"）。
 //
 // 为什么与 FetchGlobalModelInfos 的探测共用 probeGlobalV3Capabilities 而不各写一份：
 // 同一个"哪几路 UA、怎么合并"的知识写两遍必然漂移（一处改了另一处忘了，症状是
 // "目录探测有 deepseek、面板列表没有"这类极难发现的错配）。
 func (c *Client) v3OverlayForContext(ctx context.Context, a *auth.Auth) (map[string]ModelInfo, bool) {
+	realm := "cn"
 	if c.globalOn(a) {
-		cap, ok := c.probeGlobalV3CapabilitiesContext(ctx, a)
-		if !ok {
-			log.Printf("WARN: [upstream] models: v3/config overlay failed (realm=global, 双 UA 全失败) —— 模型能力补全与限时优惠 promo_* 本轮不可用")
-		}
-		return cap, ok
+		realm = "global"
 	}
-	overlay, err := c.fetchV3ConfigModelMapContext(ctx, a, codeBuddyIDEUA)
-	if err != nil {
-		log.Printf("WARN: [upstream] models: v3/config overlay failed (realm=cn) —— 模型能力补全与限时优惠 promo_* 本轮不可用: %v", err)
-		return nil, false
+	cap, ok := c.probeGlobalV3CapabilitiesContext(ctx, a)
+	if !ok {
+		log.Printf("WARN: [upstream] models: v3/config overlay failed (realm=%s, 三路 UA 全失败) —— 模型能力补全与限时优惠 promo_* 本轮不可用", realm)
 	}
-	return overlay, len(overlay) > 0
+	return cap, ok
 }
 
 // fetchModelsOnce 单个候选端点拉取 + 解析（含 /v3/config 能力覆盖与 effort 缓存刷新）。

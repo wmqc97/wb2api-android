@@ -386,6 +386,17 @@ type Config struct {
 		// 键缺席 → 用内置默认（deepseek-v4.1-flash）；显式 [] → 不强行内置。
 		// 上游若开始返回同名模型，自动以上游数据为准（写死条目让位）。
 		PinnedModels []upstream.PinnedModel `json:"pinned_models"`
+		// DualRealmEntries 为「两域共有」的模型额外输出一条带显式域前缀的条目
+		// （id = "cn:<裸名>" / "global:<裸名>"，name 末尾标「· 国内版 / · 国际版」）。
+		//
+		// 为什么需要：同名模型在两个域是**两份牌价**（实测 deepseek-v4.1-flash
+		// 国内 ×0.11、国际 ×0.00；glm-4.6v 只有国内有），而 /v1/models 按裸名去重
+		// 只能留一份 —— 客户端看到的价与实际接这个请求的域可能对不上。打开后两份
+		// 都能选：裸名仍按 realm_precedence 走（老配置零改动），显式前缀强制走该域
+		// （入站 splitRealmPrefix 原生支持，本域不可用即 503、不回落）。
+		//
+		// 键缺席/显式 false → 关闭（与改动前逐字节一致）；面板保存后热生效。
+		DualRealmEntries bool `json:"dual_realm_entries"`
 	} `json:"models"`
 
 	SessionSticky struct {

@@ -1348,6 +1348,9 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
                 </select>
                 <span class="hint">两域都有账号时裸模型名的归属域，影响路由决策；改动需重启进程</span></label>
             </div>
+            <div class="switch"><span class="lb">两域重复模型各出一条</span>
+              <input type="checkbox" name="dual_realm_entries">
+              <span class="hint">开：两域共有的模型额外输出一条带显式域前缀的条目（cn:模型名 / global:模型名，名称末尾标「国内版/国际版」），两份牌价都能选；裸名那条照旧按上面的默认域走。关（缺省）：裸名去重只留优先域那一份。保存即时生效（下一次 /v1/models 即生效）</span></div>
             <div class="hr"></div>
             <div class="grid2">
               <label class="fld"><span class="lb">系统提示词模式</span>

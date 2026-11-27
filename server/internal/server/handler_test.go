@@ -1188,8 +1188,8 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
 	h := NewHandler(Config{Pool: p, Upstream: up})
 
-	// One lookup now checks the enterprise directory and /v3/config fallback.
-	// Negative caching must suppress both upstream requests on repeated calls.
+	// 一次目录查询 = 企业端点 1 次 + /v3/config 三路（IDE/CLI/桌面端）3 次 = 4 次上游请求。
+	// 负缓存必须把这一整批都压住（重复调用零上游请求）。
 	for i := 0; i < 3; i++ {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
@@ -1197,8 +1197,8 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
 			t.Fatalf("req %d: code=%d body=%s", i, rec.Code, rec.Body)
 		}
 	}
-	if calls != 2 {
-		t.Errorf("want 2 requests for one catalog lookup, got %d", calls)
+	if calls != 4 {
+		t.Errorf("want 4 requests for one catalog lookup (1 企业端点 + 3 路 v3), got %d", calls)
 	}
 
 	// 冷却期结束（把失败时间戳拨回 10 分钟前）→ 应重新 fetch。
@@ -1210,8 +1210,8 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("after cooldown: code=%d", rec.Code)
 	}
-	if calls != 4 {
-		t.Errorf("want 4 requests after cooldown, got %d", calls)
+	if calls != 8 {
+		t.Errorf("want 8 requests after cooldown (两次完整查询), got %d", calls)
 	}
 }
 

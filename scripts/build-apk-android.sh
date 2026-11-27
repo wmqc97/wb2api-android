@@ -161,7 +161,16 @@ fi
 [ -n "$GRADLE" ] || { echo "找不到 Gradle（8.9+）" >&2; exit 1; }
 
 echo "==> Gradle: $GRADLE"
-( cd "$BUILD_DIR" && "$GRADLE" --no-daemon -q :app:assembleRelease )
+# aapt2 覆盖（可选）：AGP 自带的 aapt2 是 x86_64，aarch64 设备上必须换成 SDK
+# build-tools 里的原生 aapt2，否则报 "AAPT2 ... Daemon startup failed"。
+# 用法：WB_AAPT2=$SDK/build-tools/34.0.0/aapt2 sh scripts/build-apk-android.sh
+AAPT2_OPT=""
+if [ -n "${WB_AAPT2:-}" ]; then
+  [ -x "$WB_AAPT2" ] || { echo "WB_AAPT2 不可执行：$WB_AAPT2" >&2; exit 1; }
+  AAPT2_OPT="-Pandroid.aapt2FromMavenOverride=$WB_AAPT2"
+  echo "    aapt2 覆盖: $WB_AAPT2"
+fi
+( cd "$BUILD_DIR" && "$GRADLE" --no-daemon -q $AAPT2_OPT :app:assembleRelease )
 
 # ── 4) 产物 ─────────────────────────────────────────────────────────────
 mkdir -p "$ROOT/dist"

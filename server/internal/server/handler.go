@@ -83,6 +83,15 @@ type Config struct {
 	StripRealmPrefix bool
 	// RealmPrecedence 裸模型名在两域都有账号时的默认归属域："global"（缺省）| "cn"。
 	RealmPrecedence string
+	// DualRealmEntries 为「两域共有」的模型额外输出一条带**显式域前缀**的条目
+	// （models.dual_realm_entries，缺省 false = 与改动前逐字节一致）。
+	//
+	// 动机：同名模型在两个域是**两份牌价**（实测 deepseek-v4.1-flash 国内 ×0.11、
+	// 国际 ×0.00；glm-4.6v 只有国内 ×0.11），而 /v1/models 按裸名去重只能保留一份
+	// ——客户端看到的价与实际会接这个请求的域可能不是同一个。打开后共有的每个模型
+	// 会多出一条 "cn:<裸名>" / "global:<裸名>"，name 末尾标「· 国内版 / · 国际版」，
+	// 客户端即可精确选域（入站 splitRealmPrefix 原生支持，裸名那条照旧）。
+	DualRealmEntries bool
 	// HiddenModels 对外隐藏的模型名（upstream.ResolveHiddenModels 归一化后的集合）。
 	// 与面板「模型与档位」同口径——两处必须用同一份，否则会出现"面板看得见、
 	// 客户端调不到"。nil = 不隐藏。
@@ -326,6 +335,8 @@ func NewHandler(cfg Config) *Handler {
 	if cfg.Pool != nil {
 		hasRealm = cfg.Pool.HasRealm
 	}
+	// 双域重复条目开关：以配置为初值（面板保存后经 SetDualRealmEntries 热改）。
+	dualRealmEntriesOn.Store(cfg.DualRealmEntries)
 	h := &Handler{cfg: cfg, mux: http.NewServeMux()}
 	h.router = RealmRouter{
 		GlobalEnabled: cfg.GlobalEnabled,
@@ -463,16 +474,46 @@ func countsMapFrom(total, healthy, cooling, disabled, inFlightFull int) map[stri
 // （2026-09-17 去 1M 编造）。旧实现给全表硬编码 context_length=131072——那是假值，
 // 会让 Codex/ZCode 等按 context_length 决策的客户端提前截断、白白丢上下文。
 var staticCNModelIDs = []string{
+	// 2026-11 补全（线上实测目录）：原表只有 10 条且多条已退役（glm-5.1 / kimi-k2.7 /
+	// minimax-m3 / hy3-preview*），上游目录一失败，外部客户端就只看到这 10 条 ——
+	// 用户侧症状「工具里模型不全、便宜模型选不到」。现按线上 CN 目录补齐仍在上游的
+	// 对话模型；**只收 knowledge 表已收录的 id**（TestStaticCNModelIDsCoveredByCatalog
+	// 要求静态表每条都有真值窗口，否则会缺 context_length）。
+	"glm-5.4",
+	"glm-5.3",
+	"glm-5.3-flash",
 	"glm-5.2",
 	"glm-5.1",
 	"glm-5v-turbo",
+	"kimi-k3-1",
+	"kimi-k3.1-pro",
+	"kimi-k2.8-preview",
 	"kimi-k2.7",
+	"kimi-k2.5",
+	"kimi-k2-thinking",
 	"minimax-m3",
+	"minimax-m3.1-flash",
+	"minimax-m2.5",
+	"hy4std",
+	"hy4flash",
+	"hy4flash-free",
+	"hy4-preview-f",
+	"hy4-preview-x",
 	"hy3",
 	"hy3-preview",
 	"hy3-preview-agent",
+	"deepseek-v4.1-flash",
 	"deepseek-v4-pro",
 	"deepseek-v4-flash",
+	"deepseek-v3-2-volc",
+	"glm-4.7",
+	"glm-4.6",
+	"glm-4.6v",
+	"space-bunny",
+	"step-5-preview",
+	"mimo-v2.6-pro",
+	"hunyuan-2.0-thinking",
+	"hunyuan-chat",
 }
 
 // staticCNModels 静态 CN 表条目：走与动态分支同一条 modelEntry 渲染路径，
@@ -526,9 +567,15 @@ const (
 
 // models 返回模型列表：优先动态（缓存 10min，见 dynamicModelsTTL），失败回退静态表。
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
+	list := h.modelList()
+	// 诊断日志：客户端报「模型不全」时，唯一能区分的证据就是这一行——它拿到了几条、
+	// 自称什么 UA、当时两个域是否参与列表。没有它只能靠猜（面板「运行日志」里能看到）。
+	log.Printf("[models] GET /v1/models ua=%q -> %d 条 (cn=%v global=%v)",
+		logfmt.ShortUA(r.UserAgent()), len(list),
+		h.realmAvailable("cn"), h.realmAvailable("global"))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   h.modelList(),
+		"data":   list,
 	})
 }
 
@@ -605,6 +652,48 @@ func modelEntry(prefix string, mi upstream.ModelInfo) map[string]any {
 var idPriceSuffixOn atomic.Bool
 
 func init() { idPriceSuffixOn.Store(false) }
+
+// dualRealmEntriesOn 「两域重复模型各出一条」开关（models.dual_realm_entries）。
+//
+// 包级原子量而非 handler 字段：面板保存配置时热改（server.SetDualRealmEntries），
+// 与 idPriceSuffixOn 同一形态——modelList 在请求 goroutine 里读，裸字段赋值是数据竞争。
+var dualRealmEntriesOn atomic.Bool
+
+// SetDualRealmEntries 注入开关（main 启动时按配置调用；面板保存后热生效）。
+func SetDualRealmEntries(on bool) { dualRealmEntriesOn.Store(on) }
+
+// DualRealmEntriesEnabled 报告当前开关状态（测试/运维观测）。
+func DualRealmEntriesEnabled() bool { return dualRealmEntriesOn.Load() }
+
+// dualRealmLabel 域标识（写进重复条目的 name 末尾，人一眼能分辨两份价）。
+func dualRealmLabel(realm string) string {
+	if realm == "cn" {
+		return "国内版"
+	}
+	return "国际版"
+}
+
+// dualRealmEntry 把一条已选中的条目复制成「另一个域」的显式前缀副本。
+//
+// id 用 "cn:<裸名>" / "global:<裸名>"——这是**网关入站本来就支持的写法**
+// （resolve_model.go 的 splitRealmPrefix，先剥前缀再剥倍率后缀），不是新协议，
+// 因此老客户端与既有配置零影响。倍率后缀刻意不带：前缀+后缀的拼接顺序容易踩错，
+// 而这份副本的价值是「选域 + 看该域牌价」，展示价已经在 name 里。
+func dualRealmEntry(realm string, entry map[string]any) map[string]any {
+	e := make(map[string]any, len(entry)+1)
+	for k, v := range entry {
+		e[k] = v
+	}
+	id, _ := entry["id"].(string)
+	bare := stripPriceSuffix(id)
+	e["id"] = realm + ":" + bare
+	name, _ := entry["name"].(string)
+	if name == "" {
+		name = bare
+	}
+	e["name"] = name + " · " + dualRealmLabel(realm)
+	return e
+}
 
 // SetIDPriceSuffix 注入开关（main 启动时按配置调用；面板改配置后热生效）。
 func SetIDPriceSuffix(on bool) {
@@ -748,13 +837,21 @@ func (h *Handler) modelList() []map[string]any {
 		}
 	}
 
-	// 优先域先入：同名条目保留优先域那一份，另一域的重复项丢弃。
+	// 优先域先入：同名条目保留优先域那一份；另一域的重复项默认丢弃，
+	// 开关打开（models.dual_realm_entries）时改为**再输出一条带显式域前缀的副本**。
 	first, second := cnEntries, glEntries
 	if h.router.BareRealm() == "global" {
 		first, second = glEntries, cnEntries
 	}
+	// 开关与 strip_realm_prefix 无关：那个键决定"裸名那条要不要带前缀"，本项决定
+	// "另一域的副本要不要给"。两者组合成四种形态都自洽——strip=true 时是
+	// 「裸名(优先域) + cn:<裸名>」，strip=false 时是「global:<裸名> + cn:<裸名>」
+	// （后一种在改动前**拿不到国内域那一份**，正好是本开关要补的洞）。
+	dualOn := dualRealmEntriesOn.Load()
 	out := make([]map[string]any, 0, len(cnEntries)+len(glEntries)+len(h.cfg.PinnedModels))
 	seen := make(map[string]bool, len(cnEntries)+len(glEntries)+len(h.cfg.PinnedModels))
+	// keptRealm 记录每个裸 id 已输出的是哪个域，供双域重复条目判断"另一域是谁"。
+	keptRealm := make(map[string]string, len(cnEntries)+len(glEntries))
 	for _, group := range [2][]realmEntry{first, second} {
 		for _, re := range group {
 			id, _ := re.entry["id"].(string)
@@ -762,10 +859,21 @@ func (h *Handler) modelList() []map[string]any {
 			// id 字符串不再相等（CN 与 global 的倍率可能不同），按原样去重会漏判
 			// → 同一模型在列表里出现两次（一个 ×0.79、一个 ×未知）。
 			bareID := stripPriceSuffix(id)
-			if bareID == "" || seen[bareID] {
+			if bareID == "" {
+				continue
+			}
+			if seen[bareID] {
+				// 双域重复条目（可选）：裸 id 那条已经代表优先域，这里为**另一个域**
+				// 再给一条 "cn:<裸名>" / "global:<裸名>"，让两份牌价都能选。
+				// 与 strip_realm_prefix 无关：那条键只管"裸名要不要带前缀"，
+				// 本项只管"另一域的副本要不要给"，两者互不干扰。
+				if dualOn && keptRealm[bareID] != "" && keptRealm[bareID] != re.realm {
+					out = append(out, dualRealmEntry(re.realm, re.entry))
+				}
 				continue
 			}
 			seen[bareID] = true
+			keptRealm[bareID] = re.realm
 			if !h.cfg.StripRealmPrefix {
 				// 保留历史协议：id 标回所属域前缀（前缀在倍率后缀之外：
 				// "cn:glm-5.2|×0.79"，入站先剥前缀再剥后缀）。

@@ -87,6 +87,29 @@ var contextCapFallback = map[string]contextCap{
 
 	// ---- CN 目录的 auto 档 ----
 	"auto": {context: 168000, maxOutput: 0}, // 实测外推（fork global 静态表 168K）；输出上限未知，省略
+
+	// ---- 2026-11-27 实测补全（直连 /console/enterprises/personal/models 的 maxInputTokens /
+	// maxOutputTokens）。补这批的唯一目的：让 server.staticCNModelIDs 的兜底名单能覆盖
+	// 线上真实目录（否则目录探测失败时外部客户端只剩十来条，用户侧「模型不全」）。
+	// 值与上游当期目录逐条对齐；maxOutput=0 表示上游未给或明显异常（省略字段，不编造）。
+	"glm-5.4":              {context: 1000000, maxOutput: 32768},  // 实测
+	"glm-4.7":              {context: 200000, maxOutput: 48000},   // 实测
+	"glm-4.6":              {context: 168000, maxOutput: 32000},   // 实测
+	"glm-4.6v":             {context: 128000, maxOutput: 32000},   // 实测
+	"kimi-k3-1":            {context: 1000000, maxOutput: 0},      // 实测（上游 maxOutputTokens=1048576 > context，异常 → 省略）
+	"kimi-k3.1-pro":        {context: 1000000, maxOutput: 32000},  // 实测
+	"kimi-k2-thinking":     {context: 164000, maxOutput: 32000},   // 实测
+	"minimax-m3.1-flash":   {context: 1000000, maxOutput: 128000}, // 实测
+	"minimax-m2.5":         {context: 200000, maxOutput: 48000},   // 实测
+	"hy4std":               {context: 960000, maxOutput: 64000},   // 实测
+	"hy4flash":             {context: 960000, maxOutput: 64000},   // 实测
+	"hy4flash-free":        {context: 960000, maxOutput: 64000},   // 实测
+	"deepseek-v3-2-volc":   {context: 96000, maxOutput: 32000},    // 实测
+	"space-bunny":          {context: 1000000, maxOutput: 128000}, // 实测
+	"step-5-preview":       {context: 1000000, maxOutput: 64000},  // 实测
+	"mimo-v2.6-pro":        {context: 1000000, maxOutput: 128000}, // 实测
+	"hunyuan-2.0-thinking": {context: 128000, maxOutput: 24000},   // 实测
+	"hunyuan-chat":         {context: 200000, maxOutput: 8192},    // 实测
 }
 
 // lookupContextCap 按模型 id 查知识表（去空白；id 大小写敏感，与上游目录一致）。

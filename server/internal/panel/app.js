@@ -1275,6 +1275,7 @@ const CFG_MAP = {
   machine_id_headers: ['upstream', 'machine_id_headers'],
   global_enabled: ['global', 'enabled'],
   realm_precedence: ['models', 'realm_precedence'], strip_realm_prefix: ['models', 'strip_realm_prefix'],
+  dual_realm_entries: ['models', 'dual_realm_entries'],
   prompt_mode: ['prompt', 'mode'], prompt_file: ['prompt', 'file'],
   sanitize_blacklist_fingerprints: ['features', 'sanitize_blacklist_fingerprints'],
   zerowidth_sanitize: ['features', 'zerowidth_sanitize'],

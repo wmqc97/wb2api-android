@@ -1435,9 +1435,12 @@ func TestFetchModelsOverlaysV3ConfigCapabilities(t *testing.T) {
 				{"id":"deepseek-v4.1-flash","name":"Deepseek-V4.1-Flash","maxInputTokens":1000000,"maxOutputTokens":128000,"credits":"x0.03 credits","supportsReasoning":true,"onlyReasoning":true,"reasoning":{"effort":"high","summary":"auto"}}
 			],"agents":[{"name":"cli","models":["deepseek-v4.1-flash"]}]}}`), nil
 		case strings.HasSuffix(r.URL.Path, "/v3/config"):
-			sawIDE = true
-			if r.Header.Get("User-Agent") != codeBuddyIDEUA {
-				t.Errorf("v3/config UA=%q want %s", r.Header.Get("User-Agent"), codeBuddyIDEUA)
+			// 三路 UA 并集（IDE / CLI / 桌面端）：CN 与 global 同口径。IDE 路的响应字段最全，
+			// 因此仍需断言 IDE 路确实被发过。
+			if ua := r.Header.Get("User-Agent"); ua == codeBuddyIDEUA {
+				sawIDE = true
+			} else if ua != codeBuddyCLIUA && !strings.HasPrefix(ua, "WorkBuddy/") {
+				t.Errorf("v3/config UA=%q 不在三路探测名单内（IDE/CLI/桌面端）", ua)
 			}
 			if r.Header.Get("X-Product") != "SaaS" {
 				t.Errorf("X-Product=%q want SaaS", r.Header.Get("X-Product"))

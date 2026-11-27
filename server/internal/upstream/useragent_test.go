@@ -139,8 +139,10 @@ func TestFetchModelsUsesConfiguredUA(t *testing.T) {
 					t.Errorf("personal/models UA = %q want FetchAgent/2", got)
 				}
 			case strings.HasSuffix(r.URL.Path, "/v3/config"):
-				if got := r.Header.Get("User-Agent"); got != codeBuddyIDEUA {
-					t.Errorf("v3/config UA = %q want %s", got, codeBuddyIDEUA)
+				// /v3/config 的 UA 是**探测家族指纹**（IDE/CLI/桌面端三路并集），
+				// 与用户配置的 user_agent 覆盖无关；这里只要求它落在三路名单内。
+				if got := r.Header.Get("User-Agent"); got != codeBuddyIDEUA && got != codeBuddyCLIUA && !strings.HasPrefix(got, "WorkBuddy/") {
+					t.Errorf("v3/config UA = %q want IDE/CLI/桌面端三路之一", got)
 				}
 				return jsonResp(200, `{"code":0,"data":{"models":[]}}`), nil
 			default:

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
@@ -87,10 +88,18 @@ func TestFetchModelsGlobalPromoUnionUA(t *testing.T) {
 	}
 }
 
-// TestFetchModelsCNStaysIDEOnly CN 侧必须**仍走 IDE 单路**：CN 目录主源是企业端点，
-// v3 只作能力覆盖，换 UA 无收益（见 codeBuddyCLIUA 注释）——本仓刻意不让 CN 多发一路。
-// 锁住这条是为了防止「为 global 修 bug」时把 CN 的调用数一起翻倍。
-func TestFetchModelsCNStaysIDEOnly(t *testing.T) {
+// TestFetchModelsCNUsesThreeUAUnion CN 侧也必须走**三路 UA 并集**（IDE / CLI / 桌面端），
+// 与 global 侧同源。
+//
+// 历史：这里曾锁「CN 只走 IDE 单路」，理由是「CN 目录主源是企业端点，v3 只作能力覆盖，
+// 换 UA 无收益」。该前提已被 PR #103 的实测推翻——同一账号同一端点，/v3/config 按 UA
+// 家族下发不同集合：CN IDE 19 / CLI 32 / 桌面端 54。只走 IDE 路时 CLI/桌面端独有的模型
+// （deepseek-v4.1-flash-sg / glm-5.3-flash / kimi-k2.8-preview / gpt-6-astra 等）永远
+// 进不了目录，用户侧症状正是「外部客户端（/v1/models）里的模型不全、便宜模型选不到」。
+//
+// 因此本用例锁的是「三路都发、且三路 UA 互异」，防止为省调用把 CN 退回单路。
+func TestFetchModelsCNUsesThreeUAUnion(t *testing.T) {
+	var mu sync.Mutex
 	var uas []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -100,7 +109,9 @@ func TestFetchModelsCNStaysIDEOnly(t *testing.T) {
 				{"id":"glm-5.2","maxInputTokens":131072,"maxOutputTokens":32768}
 			]}}`))
 		case strings.HasSuffix(r.URL.Path, "/v3/config"):
+			mu.Lock()
 			uas = append(uas, r.Header.Get("User-Agent"))
+			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"code":0,"data":{"models":[
 				{"id":"glm-5.2","maxInputTokens":131072,"maxOutputTokens":32768}
@@ -116,7 +127,17 @@ func TestFetchModelsCNStaysIDEOnly(t *testing.T) {
 	if _, _, err := c.FetchModelsDiag(cnAuth); err != nil {
 		t.Fatalf("FetchModelsDiag(cn): %v", err)
 	}
-	if len(uas) != 1 || uas[0] != codeBuddyIDEUA {
-		t.Errorf("CN 侧 v3/config UA 列表=%v want 恰好一条 %s（不得为 global 的修复翻倍）", uas, codeBuddyIDEUA)
+	mu.Lock()
+	got := append([]string(nil), uas...)
+	mu.Unlock()
+	if len(got) != 3 {
+		t.Fatalf("CN 侧 v3/config 探测路数=%d want 3（IDE/CLI/桌面端并集）: %v", len(got), got)
+	}
+	seen := map[string]bool{}
+	for _, ua := range got {
+		seen[ua] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("CN 侧三路 UA 必须互异（否则并集退化为同一路重试）: %v", got)
 	}
 }
