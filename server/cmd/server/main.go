@@ -381,10 +381,12 @@ func main() {
 		RealmPrecedence:  cfg.Models.RealmPrecedence,
 		// 两域重复模型各出一条（models.dual_realm_entries，缺省关）。
 		DualRealmEntries: cfg.Models.DualRealmEntries,
-		HiddenModels:     hiddenModels,
-		PinnedModels:     pinnedModels,
-		MaxBodyBytes:     int64(cfg.Server.MaxBodyMB) << 20, // MB → 字节
-		MaxRotate:        cfg.Server.MaxRotate,              // 单请求最多换号次数（池内账号多时可调大）
+		// 展示名域标识（models.realm_name_suffix，缺省关）。
+		RealmNameSuffix: cfg.Models.RealmNameSuffix,
+		HiddenModels:    hiddenModels,
+		PinnedModels:    pinnedModels,
+		MaxBodyBytes:    int64(cfg.Server.MaxBodyMB) << 20, // MB → 字节
+		MaxRotate:       cfg.Server.MaxRotate,              // 单请求最多换号次数（池内账号多时可调大）
 		// 入站读窗口：handler 侧按此值逐请求重设读截止（面板改完即时生效）。
 		ReadTimeout: time.Duration(cfg.Server.ReadTimeoutSeconds) * time.Second,
 		// 11115 下调 max_tokens 重试开关（features.ptl_max_tokens_retry，默认 true）：
@@ -753,6 +755,9 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	// 放在 srv!=nil 之外：它是包级原子开关，不依赖 handler 实例，装配未完成的窗口
 	// 也应当与落盘的配置保持一致（否则下次重启前面板勾了却毫无效果）。
 	server.SetDualRealmEntries(newCfg.Models.DualRealmEntries)
+	// 展示名域标识热改（models.realm_name_suffix）：下一次 /v1/models 即按新档位组装
+	// name（只改展示名，不动 id，故无路由/兼容影响）。
+	server.SetRealmNameSuffix(newCfg.Models.RealmNameSuffix)
 	sch.SetIncludeDisabledInTasks(newCfg.Schedule.IncludeDisabledInTasks)
 
 	return restartRequiredFields(newCfg), nil

@@ -1348,6 +1348,15 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
                 </select>
                 <span class="hint">两域都有账号时裸模型名的归属域，影响路由决策；改动需重启进程</span></label>
             </div>
+            <div class="grid2">
+              <label class="fld"><span class="lb">模型名标域</span>
+                <select name="realm_name_suffix">
+                  <option value="">不标（缺省）</option>
+                  <option value="global">只标国际版 — 国际模型名称末尾加「· 国际版」</option>
+                  <option value="all">国内/国际都标 — 各加「· 国内版」/「· 国际版」</option>
+                </select>
+                <span class="hint">只改展示名（name），不动模型 id，老客户端与既有配置零影响。看不出模型属于哪个域时打开它；保存即时生效</span></label>
+            </div>
             <div class="switch"><span class="lb">两域重复模型各出一条</span>
               <input type="checkbox" name="dual_realm_entries">
               <span class="hint">开：两域共有的模型额外输出一条带显式域前缀的条目（cn:模型名 / global:模型名，名称末尾标「国内版/国际版」），两份牌价都能选；裸名那条照旧按上面的默认域走。关（缺省）：裸名去重只留优先域那一份。保存即时生效（下一次 /v1/models 即生效）</span></div>

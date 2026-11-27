@@ -83,6 +83,15 @@ type Config struct {
 	StripRealmPrefix bool
 	// RealmPrecedence 裸模型名在两域都有账号时的默认归属域："global"（缺省）| "cn"。
 	RealmPrecedence string
+	// RealmNameSuffix 给**展示名**加域标识："" （缺省，不加）| "global"（只给国际版
+	// 模型加「· 国际版」）| "all"（国内/国际都加）。
+	//
+	// 动机：两域目录里一大半模型只在一侧存在（国际版独有的 gpt-*/gemini-*/grok-*，
+	// 国内版独有的 glm-4.x/deepseek-v3-* /space-bunny…），而裸名列表完全看不出归属。
+	// 用户看到 gpt-6.2-sol 却选不中，或是国内号接了国际版请求才失败——都是缺这个标识。
+	// **只改 name，不改 id**：id 是客户端配置与路由用的，name 是展示用的，
+	// 因此老客户端与既有配置零影响（与双域副本不同，那项会多出条目）。
+	RealmNameSuffix string
 	// DualRealmEntries 为「两域共有」的模型额外输出一条带**显式域前缀**的条目
 	// （models.dual_realm_entries，缺省 false = 与改动前逐字节一致）。
 	//
@@ -337,6 +346,7 @@ func NewHandler(cfg Config) *Handler {
 	}
 	// 双域重复条目开关：以配置为初值（面板保存后经 SetDualRealmEntries 热改）。
 	dualRealmEntriesOn.Store(cfg.DualRealmEntries)
+	realmNameSuffix.Store(NormalizeRealmNameSuffix(cfg.RealmNameSuffix))
 	h := &Handler{cfg: cfg, mux: http.NewServeMux()}
 	h.router = RealmRouter{
 		GlobalEnabled: cfg.GlobalEnabled,
@@ -695,6 +705,76 @@ func dualRealmEntry(realm string, entry map[string]any) map[string]any {
 	return e
 }
 
+// realmNameSuffix 展示名域标识档位："" | "global" | "all"。
+//
+// 与 dualRealmEntriesOn 同一形态（包级原子量，面板保存热改、请求 goroutine 只读）。
+var realmNameSuffix atomic.Value // string
+
+// NormalizeRealmNameSuffix 归一化 models.realm_name_suffix 的取值（大小写/空白不敏感）。
+//   - ""/"off"/"none"        → ""（不加，与改动前逐字节一致）
+//   - "global"/"intl"        → "global"（只给国际版模型加）
+//   - "all"/"both"/"every"   → "all"（两域都加）
+//
+// 非法值回落 ""（=关）：本项是纯展示开关，静默失败的方向必须是"与改动前一致"。
+func NormalizeRealmNameSuffix(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "global", "intl":
+		return "global"
+	case "all", "both", "every":
+		return "all"
+	default:
+		return ""
+	}
+}
+
+// SetRealmNameSuffix 注入域标识档位（main 启动时按配置调用；面板保存后热生效）。
+func SetRealmNameSuffix(mode string) { realmNameSuffix.Store(NormalizeRealmNameSuffix(mode)) }
+
+// RealmNameSuffixMode 报告当前档位（测试/运维观测）。
+func RealmNameSuffixMode() string {
+	m, _ := realmNameSuffix.Load().(string)
+	return m
+}
+
+// realmSuffixApplies 该域的条目此刻要不要加域标识。
+func realmSuffixApplies(realm string) bool {
+	switch RealmNameSuffixMode() {
+	case "all":
+		return realm == "cn" || realm == "global"
+	case "global":
+		return realm == "global"
+	}
+	return false
+}
+
+// withRealmSuffix 返回带「· 国内版 / · 国际版」后缀的**副本**（不改入参 map：
+// 入参可能是缓存里的共享条目，就地改会污染后续请求）。
+//
+// 幂等：name 已经以该标识结尾时原样返回——双域副本（dualRealmEntry）本身就带标识，
+// 两个开关同时打开时不得出现「· 国际版 · 国际版」。
+func withRealmSuffix(entry map[string]any, realm string) map[string]any {
+	if entry == nil || !realmSuffixApplies(realm) {
+		return entry
+	}
+	name, _ := entry["name"].(string)
+	if name == "" {
+		name, _ = entry["id"].(string)
+	}
+	if name == "" {
+		return entry
+	}
+	label := " · " + dualRealmLabel(realm)
+	if strings.HasSuffix(name, label) {
+		return entry
+	}
+	e := make(map[string]any, len(entry))
+	for k, v := range entry {
+		e[k] = v
+	}
+	e["name"] = name + label
+	return e
+}
+
 // SetIDPriceSuffix 注入开关（main 启动时按配置调用；面板改配置后热生效）。
 func SetIDPriceSuffix(on bool) {
 	idPriceSuffixOn.Store(on)
@@ -868,7 +948,8 @@ func (h *Handler) modelList() []map[string]any {
 				// 与 strip_realm_prefix 无关：那条键只管"裸名要不要带前缀"，
 				// 本项只管"另一域的副本要不要给"，两者互不干扰。
 				if dualOn && keptRealm[bareID] != "" && keptRealm[bareID] != re.realm {
-					out = append(out, dualRealmEntry(re.realm, re.entry))
+					// withRealmSuffix 幂等：副本本身已带标识，两开关同时打开不会叠加。
+					out = append(out, withRealmSuffix(dualRealmEntry(re.realm, re.entry), re.realm))
 				}
 				continue
 			}
@@ -882,10 +963,12 @@ func (h *Handler) modelList() []map[string]any {
 					e[k] = v
 				}
 				e["id"] = re.realm + ":" + id
-				out = append(out, e)
+				out = append(out, withRealmSuffix(e, re.realm))
 				continue
 			}
-			out = append(out, re.entry)
+			// 展示名域标识（models.realm_name_suffix）：只改 name、不改 id——
+			// id 是客户端配置与路由用的，name 纯展示，故老客户端零影响。
+			out = append(out, withRealmSuffix(re.entry, re.realm))
 		}
 	}
 	// 写死条目兜底：上游目录没给的模型（账号差异/灰度）也列出来。上游给了同名条目时
@@ -897,6 +980,8 @@ func (h *Handler) modelList() []map[string]any {
 		}
 		seen[pm.ID] = true
 		e := pm.Entry()
+		// 写死条目的归属域就是裸名默认域（它只在上游没给时才出场，路由也走裸名口径）。
+		e = withRealmSuffix(e, h.router.BareRealm())
 		if !h.cfg.StripRealmPrefix {
 			e["id"] = h.router.BareRealm() + ":" + pm.ID
 		}

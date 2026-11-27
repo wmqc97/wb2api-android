@@ -52,15 +52,18 @@ func stubDualRealmUpstream(t *testing.T) *upstream.Client {
 func dualRealmHandler(t *testing.T, dual bool) *Handler {
 	t.Helper()
 	withGlobalEnabled(t)
+	// 包级 CN 目录缓存（dynamicModelsCache）会在用例间残留：不复位就会拿到
+	// 上一个用例的假上游数据，断言随之漂移。
+	resetDynamicModelsCache()
 	p := pool.New("")
 	p.Add(&auth.Auth{UID: "c1", Domain: "www.codebuddy.cn", AccessToken: "tok-cn"})
 	p.Add(&auth.Auth{UID: "g1", Domain: "www.workbuddy.ai", AccessToken: "tok-gl"})
 	return NewHandler(Config{
 		Pool: p, Upstream: stubDualRealmUpstream(t),
 		GlobalEnabled: true, StripRealmPrefix: true, RealmPrecedence: "global",
-		HiddenModels:      upstream.ResolveHiddenModels(nil),
-		PinnedModels:      nil,
-		DualRealmEntries:  dual,
+		HiddenModels:     upstream.ResolveHiddenModels(nil),
+		PinnedModels:     nil,
+		DualRealmEntries: dual,
 	})
 }
 

@@ -386,6 +386,14 @@ type Config struct {
 		// 键缺席 → 用内置默认（deepseek-v4.1-flash）；显式 [] → 不强行内置。
 		// 上游若开始返回同名模型，自动以上游数据为准（写死条目让位）。
 		PinnedModels []upstream.PinnedModel `json:"pinned_models"`
+		// RealmNameSuffix 展示名域标识档位：""（缺省关）| "global"（只给国际版模型加
+		// 「· 国际版」）| "all"（国内/国际都加）。**只改 name 不改 id**，故为纯展示项，
+		// 老客户端与既有配置零影响；面板保存后热生效。
+		//
+		// 用途：两域目录里一大半模型只在一侧存在（国际版独有的 gpt-*/gemini-*/grok-*，
+		// 国内版独有的 glm-4.x / deepseek-v3-* / space-bunny…），裸名列表看不出归属，
+		// 用户会认为"这个模型明明有却调不了"。
+		RealmNameSuffix string `json:"realm_name_suffix"`
 		// DualRealmEntries 为「两域共有」的模型额外输出一条带显式域前缀的条目
 		// （id = "cn:<裸名>" / "global:<裸名>"，name 末尾标「· 国内版 / · 国际版」）。
 		//
@@ -927,6 +935,10 @@ func (c *Config) normalize() error {
 	default:
 		c.Models.RealmPrecedence = "global"
 	}
+	// models.realm_name_suffix：三档字符串（空/global/all）。合法值归一化（大小写与
+	// 首尾空白不敏感）；非法值回落 ""（=关）——纯展示开关，静默失败的方向必须是
+	// "与改动前逐字节一致"。
+	c.Models.RealmNameSuffix = server.NormalizeRealmNameSuffix(c.Models.RealmNameSuffix)
 	// features.reasoning_history：三档字符串（full/last/blank）。合法值归一化
 	// （大小写/首尾空白不敏感）；非法值（空串/未知）**回落 full 并记 warn**，
 	// 不 fail fast——理由见字段注释（默认关闭的性能开关，回落 full = 行为与改动前

@@ -104,3 +104,59 @@ func containsJSONKey(raw []byte, key string) bool {
 	}
 	return false
 }
+
+// TestRealmNameSuffixConfig models.realm_name_suffix 配置层语义：缺省关、三档归一化
+// （含大小写/空白/别名）、非法值回落关。
+func TestRealmNameSuffixConfig(t *testing.T) {
+	if got := Default().Models.RealmNameSuffix; got != "" {
+		t.Errorf("Default().Models.RealmNameSuffix=%q want \"\"（缺省必须与改动前一致）", got)
+	}
+	cases := map[string]string{
+		"":        "",
+		"off":     "",
+		"global":  "global",
+		"GLOBAL":  "global",
+		"  all  ": "all",
+		"both":    "all",
+		"garbage": "",
+	}
+	for raw, want := range cases {
+		c, err := ParseConfig([]byte(`{"models":{"realm_name_suffix":"` + raw + `"}}`))
+		if err != nil {
+			t.Fatalf("ParseConfig(%q): %v", raw, err)
+		}
+		if c.Models.RealmNameSuffix != want {
+			t.Errorf("realm_name_suffix=%q 归一化后=%q want %q", raw, c.Models.RealmNameSuffix, want)
+		}
+	}
+}
+
+// TestSaveConfigAppliesRealmNameSuffixHot 面板保存 models.realm_name_suffix 必须即时生效。
+func TestSaveConfigAppliesRealmNameSuffixHot(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := pool.New("")
+	up := &upstream.Client{}
+	sch := scheduler.New(scheduler.Config{Pool: p, Upstream: up})
+	live := livecfg.New(livecfg.Snapshot{})
+
+	server.SetRealmNameSuffix("")
+	if _, err := saveConfig([]byte(`{"models":{"realm_name_suffix":"global"}}`),
+		cfgPath, live, p, up, sch, nil, nil); err != nil {
+		t.Fatalf("saveConfig: %v", err)
+	}
+	if got := server.RealmNameSuffixMode(); got != "global" {
+		t.Errorf("保存后档位=%q want global（热应用未接线？）", got)
+	}
+	// 关回去也要即时生效。
+	if _, err := saveConfig([]byte(`{"models":{"realm_name_suffix":""}}`),
+		cfgPath, live, p, up, sch, nil, nil); err != nil {
+		t.Fatalf("saveConfig(off): %v", err)
+	}
+	if got := server.RealmNameSuffixMode(); got != "" {
+		t.Errorf("保存空档后=%q want \"\"", got)
+	}
+}
